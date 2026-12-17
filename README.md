@@ -11,8 +11,8 @@ device.**
 |---|---|---|
 | Network | VPC **10.0.0.0/16** | VPC, advertised as part of **172.16.0.0/16** |
 | VM subnet | 10.0.1.0/24 | 172.16.1.0/24 |
-| VPN endpoint | virtual private gateway (ASN 64512) + site-to-site VPN connection(s), two tunnels each | **HA VPN gateway** (two public IPs) + **Cloud Router** (ASN 64514) |
-| The other side, as seen here | customer gateway = a GCP HA VPN interface IP | external VPN gateway = AWS's tunnel IPs |
+| VPN endpoint | virtual private gateway (ASN 64512) + **two** site-to-site VPN connections, two tunnels each | **HA VPN gateway** (two public IPs) + **Cloud Router** (ASN 64514) |
+| The other side, as seen here | two customer gateways = the two GCP HA VPN interface IPs | external VPN gateway = AWS's four tunnel IPs |
 | Routing | **BGP**, learned routes propagated into the subnet's route table | **BGP** on the Cloud Router |
 | Test VM | Ubuntu 26.04, private, reached with **SSM** | Ubuntu 26.04, private, reached with **SSH over IAP** |
 
@@ -31,36 +31,28 @@ the lab.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="architecture-dark.svg">
-  <img alt="An AWS VPC, 10.0.0.0/16, and a GCP VPC, 172.16.0.0/16, each with one private Ubuntu VM serving a page on port 80. The AWS site-to-site VPN on a virtual private gateway and the GCP HA VPN gateway with its Cloud Router are joined by two IPsec tunnels, each carrying a BGP session. With tunnel_count = 4 a second AWS connection adds two more tunnels to the HA VPN gateway's second interface. The workstation runs Terraform and validate.sh and reaches the VMs only through SSM Run Command (via VPC endpoints) and SSH over IAP." src="architecture-light.svg">
+  <img alt="An AWS VPC, 10.0.0.0/16, and a GCP VPC, 172.16.0.0/16, each with one private Ubuntu VM serving a page on port 80. The AWS site-to-site VPN on a virtual private gateway and the GCP HA VPN gateway with its Cloud Router are joined by four IPsec tunnels, each carrying a BGP session: two AWS VPN connections, one to each of the HA VPN gateway's two interfaces. The workstation runs Terraform and validate.sh and reaches the VMs only through SSM Run Command (via VPC endpoints) and SSH over IAP." src="architecture-light.svg">
 </picture>
 
 Regenerate the diagrams with `python make_diagram.py`.
 
-## Two tunnels or four
+## Why four tunnels
 
 GCP's HA VPN gateway always has **two public IPs** (interfaces 0 and 1).
 An AWS VPN connection always has **two tunnels**, both to one customer
-gateway IP. So the layout comes down to how many AWS VPN connections there
-are, and one Terraform variable picks it:
+gateway IP. Covering both GCP interfaces therefore takes two AWS VPN
+connections, and four tunnels:
 
-| | `tunnel_count = 2` (default) | `tunnel_count = 4` |
-|---|---|---|
-| AWS customer gateways | 1, GCP interface 0 | 2, GCP interfaces 0 and 1 |
-| AWS VPN connections | 1 | 2 |
-| GCP external VPN gateway | `TWO_IPS_REDUNDANCY` | `FOUR_IPS_REDUNDANCY` |
-| GCP tunnels and BGP sessions | 2, both on interface 0 | 4, two on each interface |
-| GCP 99.99% availability SLA | no | **yes** (Google's documented AWS layout) |
+| AWS VPN connection | Customer gateway | Tunnels | GCP interface |
+|---|---|---|---|
+| 1 | GCP interface 0's IP | 1 and 2 | 0 |
+| 2 | GCP interface 1's IP | 3 and 4 | 1 |
 
-```bash
-./apply.sh                          # 2 tunnels
-TF_VAR_tunnel_count=4 ./apply.sh    # 4 tunnels
-```
-
-Switching a running lab from 2 to 4 adds the second AWS connection and
-tunnels 3 and 4, and **replaces** GCP's external VPN gateway (its
-redundancy type changes), which rebuilds GCP tunnels 1 and 2. Traffic
-drops for a few minutes while they come back: see
-[Notes](#notes-from-building-it).
+This is Google's documented layout for AWS, and the one that carries HA
+VPN's **99.99% availability SLA**: every GCP interface and every AWS tunnel
+endpoint has a tunnel, each with its own BGP session, so losing any one of
+them leaves traffic flowing on the rest. GCP's external VPN gateway for AWS
+is `FOUR_IPS_REDUNDANCY`.
 
 ## How the two sides find each other
 
@@ -68,11 +60,11 @@ Each side needs something the other one creates, and Terraform works out
 the order from the references:
 
 1. **GCP HA VPN gateway.** Created in seconds, with its two public IPs.
-2. **AWS customer gateway → GCP interface 0** (and interface 1 for four
-   tunnels), with the Cloud Router's ASN, 64514. AWS then creates the
-   **site-to-site VPN connection**: two tunnels, each with an AWS outside
-   IP, a pre-shared key and a /30 of inside addresses for BGP.
-3. **GCP external VPN gateway → AWS's tunnel outside IPs.** GCP's name for
+2. **AWS customer gateways → GCP interfaces 0 and 1**, with the Cloud
+   Router's ASN, 64514. AWS then creates a **site-to-site VPN connection**
+   for each: two tunnels per connection, each with an AWS outside IP, a
+   pre-shared key and a /30 of inside addresses for BGP.
+3. **GCP external VPN gateway → AWS's four tunnel outside IPs.** GCP's name for
    "the device at the other end".
 4. **GCP tunnels, Cloud Router interfaces and BGP peers.** One of each per
    AWS tunnel, using AWS's pre-shared key and inside addresses.
@@ -102,33 +94,39 @@ each tunnel carries a BGP session. The Cloud Router advertises its subnets
 
 `validate.sh` checks each tunnel and BGP session on both sides, what each
 side learned over BGP, and sends traffic both ways by private IP, from
-inside each VM. Real output, two tunnels:
+inside each VM. Real output:
 
 ```
 ============================================================
 AWS <-> GCP Site-to-Site VPN Lab - Validation Output
 ============================================================
 
-NOTE: AWS:   10.0.0.0/16    VM 10.0.1.32
+NOTE: AWS:   10.0.0.0/16    VM 10.0.1.14
 NOTE: GCP:   172.16.0.0/16  VM 172.16.1.2
-NOTE: 2 tunnels, BGP on each.
+NOTE: 4 tunnels, BGP on each.
 
 Check                    Result
 -----                    ------
 AWS tunnel 1             UP                                   PASS
 AWS tunnel 2             UP                                   PASS
+AWS tunnel 3             UP                                   PASS
+AWS tunnel 4             UP                                   PASS
 GCP tunnel 1             ESTABLISHED                          PASS
 GCP tunnel 2             ESTABLISHED                          PASS
+GCP tunnel 3             ESTABLISHED                          PASS
+GCP tunnel 4             ESTABLISHED                          PASS
 GCP BGP peer 1           UP                                   PASS
 GCP BGP peer 2           UP                                   PASS
+GCP BGP peer 3           UP                                   PASS
+GCP BGP peer 4           UP                                   PASS
 AWS learned via BGP      172.16.1.0/24                        PASS
 GCP learned via BGP      10.0.0.0/16                          PASS
-AWS -> GCP ping          3/3 replies, 5.012 ms                PASS
+AWS -> GCP ping          3/3 replies, 4.909 ms                PASS
 AWS -> GCP HTTP          Hello from GCP                       PASS
-GCP -> AWS ping          3/3 replies, 4.941 ms                PASS
+GCP -> AWS ping          3/3 replies, 5.004 ms                PASS
 GCP -> AWS HTTP          Hello from AWS                       PASS
 
-NOTE: All 12 checks passed.
+NOTE: All 18 checks passed.
 ```
 
 * **Tunnels** come from each cloud's own view: AWS's tunnel telemetry
@@ -153,7 +151,7 @@ Each prints both VMs' private IPs, runs one `curl` on its VM across the
 VPN, and shows the answer:
 
 ```
-NOTE: AWS EC2 instance is 10.0.1.32.
+NOTE: AWS EC2 instance is 10.0.1.14.
 NOTE: GCP VM instance is 172.16.1.2.
 NOTE: On the AWS EC2 instance: curl http://172.16.1.2/
 
@@ -196,9 +194,10 @@ cd aws-gcp-vpn-lab
 both VMs to serve their pages and for every tunnel and BGP session to come
 up on both sides, then runs `validate.sh`.
 
-**It takes about 17 minutes, and the AWS VPN connection is most of it**
-(11 minutes in the first test build, 3.5 minutes for the second
-connection). Everything on GCP is up in under a minute.
+**It takes about 15 minutes, and AWS is most of it.** The two AWS VPN
+connections build in parallel (5 to 11 minutes in testing), then AWS's
+tunnel status takes a few more minutes to report all four tunnels UP.
+Everything on GCP is up in under a minute.
 
 ## Teardown
 
@@ -213,15 +212,15 @@ gateways, router and network on GCP.
 
 ## Cost
 
-List prices, December 2026, while it is up:
+About **$0.36 an hour** while it is up, roughly $8.60 a day: list prices,
+December 2026.
 
-| Item | 2 tunnels | 4 tunnels |
-|---|---|---|
-| GCP HA VPN tunnels, $0.05 each | $0.10 | $0.20 |
-| AWS site-to-site VPN connections, $0.05 each | $0.05 | $0.10 |
-| AWS VPC interface endpoints, 3 | ~$0.03 | ~$0.03 |
-| Two small VMs (t3.micro, e2-small) | ~$0.03 | ~$0.03 |
-| **Per hour** | **~$0.21** | **~$0.36** |
+| Item | Per hour |
+|---|---|
+| GCP HA VPN tunnels, 4 × $0.05 | $0.20 |
+| AWS site-to-site VPN connections, 2 × $0.05 | $0.10 |
+| AWS VPC interface endpoints, 3 | ~$0.03 |
+| Two small VMs (t3.micro, e2-small) | ~$0.03 |
 
 Data across the tunnels is billed as internet egress on both clouds, which
 is pennies for this lab. Destroy it when you are done.
@@ -237,7 +236,7 @@ is pennies for this lab. Destroy it when you are done.
 | `aws.sh` | From the AWS VM, curl the GCP VM |
 | `gcp.sh` | From the GCP VM, curl the AWS VM |
 | `lab-common.sh` | Runs commands on the VMs with SSM and SSH over IAP |
-| `01-vpn/main.tf` | Providers and variables (`tunnel_count`, regions, address spaces, ASNs, sizes) |
+| `01-vpn/main.tf` | Providers and variables (regions, address spaces, ASNs, sizes) |
 | `01-vpn/aws.tf` | VPC, subnet, SSM endpoints, VM |
 | `01-vpn/gcp.tf` | VPC, subnet, firewall rules, SSH key, VM |
 | `01-vpn/vpn.tf` | Both sides of the VPN: HA VPN gateway, Cloud Router, virtual private gateway, customer gateways, VPN connections, external VPN gateway, tunnels and BGP peers |
@@ -249,22 +248,18 @@ is pennies for this lab. Destroy it when you are done.
 * **No static routes anywhere.** Each side learned the other's address
   space over BGP; AWS's route table shows 172.16.1.0/24 with origin
   `EnableVgwRoutePropagation`.
-* **The AWS VPN connection is the long pole**, 11 minutes to `available`
-  in testing. The GCP HA VPN gateway took 11 seconds and the Cloud Router
-  22.
+* **The AWS VPN connections are the long pole**, 5 to 11 minutes to
+  `available` in testing. The GCP HA VPN gateway took 11 seconds and the
+  Cloud Router 22.
 * **AWS reports a tunnel UP only once BGP is up over it.** With static
   routing, UP means IPsec is up; with BGP, both.
-* **Going from 2 to 4 tunnels on a running lab drops traffic for a few
-  minutes.** The external VPN gateway's redundancy type changes, so it is
-  replaced, and GCP tunnels 1 and 2 with it. Terraform deletes them
-  first, and the new external gateway can't be created until the second
-  AWS VPN connection exists (it needs that connection's tunnel IPs). In
-  testing the second connection took 3.5 minutes, so the whole switch took
-  10 minutes and then passed 18/18 checks. Pick `tunnel_count` before you
-  build if the outage matters.
-* **Two tunnels on one GCP interface work**, but they are not Google's
-  SLA layout: both tunnels end on the same GCP IP. Four tunnels across both
-  interfaces is the documented layout for AWS.
+* **GCP is ready before AWS says so.** In the recorded build, GCP showed
+  all four tunnels ESTABLISHED and all four BGP sessions UP at once, while
+  AWS's telemetry took about four more minutes to report the last of its
+  four tunnels UP.
+* **gcloud's IAP SSH can fail transiently.** One `gcp.sh` run got
+  "Authentication backend unavailable" from gcloud; the rerun a minute
+  later worked.
 * **IAP needs only a firewall rule.** SSH from IAP's range,
   35.235.240.0/20, on port 22. The key is generated by Terraform and put in
   the VM's own metadata, so nothing is added to the project's metadata or

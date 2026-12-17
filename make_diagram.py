@@ -8,9 +8,9 @@ honour.
 
   architecture-{light,dark}.svg — the AWS VPC (10.0.0.0/16) and the GCP
                                   VPC (172.16.0.0/16), each with one private
-                                  VM, joined by two IPsec tunnels with BGP
-                                  between the AWS VPN connection and the GCP
-                                  HA VPN gateway (the default tunnel_count).
+                                  VM, joined by four IPsec tunnels with BGP
+                                  between two AWS VPN connections and the
+                                  two interfaces of the GCP HA VPN gateway.
                                   The workstation reaches the VMs only
                                   through SSM and SSH over IAP.
 
@@ -107,7 +107,7 @@ ROW = 140
 NODES = {
     "aws_vm":  (70, ROW, 330, "amber", "server", "EC2 VM :80",
                 "10.0.1.x · Ubuntu 26.04 · private"),
-    "vgw":     (470, ROW, 310, "amber", "lock", "Site-to-site VPN",
+    "vgw":     (470, ROW, 310, "amber", "lock", "2 site-to-site VPNs",
                 "VGW · BGP ASN 64512"),
     "ssm":     (70, 350, 345, "amber", "key", "SSM endpoints",
                 "ssm · ssmmessages · ec2messages"),
@@ -127,16 +127,20 @@ def _r(nid):
 
 
 _MID = ROW + NH / 2
-_T1, _T2 = ROW + 28, ROW + 68
+_T = [ROW + 16, ROW + 36, ROW + 60, ROW + 80]
 
 # id: (path, colour key, label, label_x, label_y, anchor, dashed)
 EDGES = {
     "e_awsrt": (f"M{_r('aws_vm')[2] + 5},{_MID} H{_r('vgw')[0] - 5}", "muted",
                 "", 0, 0, "start", False),
-    "e_t1":    (f"M{_r('vgw')[2] + 5},{_T1} H{_r('gcpgw')[0] - 5}", "green",
-                "Tunnel 1 · IPsec + BGP", 930, _T1 - 12, "middle", False),
-    "e_t2":    (f"M{_r('vgw')[2] + 5},{_T2} H{_r('gcpgw')[0] - 5}", "green",
-                "Tunnel 2 · IPsec + BGP", 930, _T2 + 26, "middle", False),
+    "e_t1":    (f"M{_r('vgw')[2] + 5},{_T[0]} H{_r('gcpgw')[0] - 5}", "green",
+                "Tunnels 1-2 → interface 0", 930, ROW - 10, "middle", False),
+    "e_t2":    (f"M{_r('vgw')[2] + 5},{_T[1]} H{_r('gcpgw')[0] - 5}", "green",
+                "", 0, 0, "middle", False),
+    "e_t3":    (f"M{_r('vgw')[2] + 5},{_T[2]} H{_r('gcpgw')[0] - 5}", "green",
+                "", 0, 0, "middle", False),
+    "e_t4":    (f"M{_r('vgw')[2] + 5},{_T[3]} H{_r('gcpgw')[0] - 5}", "green",
+                "Tunnels 3-4 → interface 1", 930, ROW + NH + 26, "middle", False),
     "e_gcprt":  (f"M{_r('gcpgw')[2] + 5},{_MID} H{_r('gcp_vm')[0] - 5}", "muted",
                 "", 0, 0, "start", False),
     "e_ssm":   (f"M{_r('client')[0]},593 H235 V{_r('ssm')[3] + 5}", "navy",
@@ -218,9 +222,9 @@ def build_architecture(t):
            f'172.16.0.0/16, each with one private Ubuntu VM serving a page on '
            f'port 80. The AWS site-to-site VPN on a virtual private gateway '
            f'and the GCP HA VPN gateway with its Cloud Router are joined by '
-           f'two IPsec tunnels, each carrying a BGP session. With '
-           f'tunnel_count = 4 a second AWS connection adds two more tunnels '
-           f'to the HA VPN gateway\'s second interface. The workstation runs '
+           f'four IPsec tunnels, each carrying a BGP session: two AWS VPN '
+           f'connections, one to each of the HA VPN gateway\'s two '
+           f'interfaces. The workstation runs '
            f'Terraform and validate.sh and reaches the VMs only through SSM '
            f'Run Command (via VPC endpoints) and SSH over IAP.">', "<defs>"]
     for eid, spec in EDGES.items():
@@ -234,10 +238,6 @@ def build_architecture(t):
     out.append(_box(AWS_BOX, "AWS · us-east-1 · VPC 10.0.0.0/16 · no IGW, no NAT", t, dashed=True))
     out.append(_box(GCP_BOX, "GCP · us-east4 · VPC 172.16.0.0/16 · no external IP, no NAT", t, dashed=True))
     out.append(_legend(t))
-    out.append(f'<text x="930" y="518" text-anchor="middle" '
-               f'font-family="{FONT}" font-size="{EDGE_PX}" fill="{t["muted"]}">'
-               'tunnel_count = 4 adds a second AWS connection: tunnels 3 and 4 '
-               'on GCP interface 1</text>')
     for eid in EDGES:
         out.append(edge_svg(eid, t))
     for nid in NODES:

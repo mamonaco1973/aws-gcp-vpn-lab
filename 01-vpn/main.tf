@@ -6,26 +6,18 @@
 # on-premises gear in between: each cloud's managed VPN gateway is the other
 # one's "customer" device.
 #
-#   AWS 10.0.0.0/16    VPC, virtual private gateway, customer gateway(s),
-#                      site-to-site VPN connection(s), two tunnels each
+#   AWS 10.0.0.0/16    VPC, virtual private gateway, two customer gateways,
+#                      two site-to-site VPN connections, two tunnels each
 #   GCP 172.16.0.0/16  VPC, HA VPN gateway (two public IPs), external VPN
-#                      gateway (AWS's tunnel IPs), Cloud Router, tunnels
+#                      gateway (AWS's four tunnel IPs), Cloud Router, tunnels
 #
 # GCP's HA VPN only does dynamic routing, so every tunnel carries a BGP
 # session between AWS's virtual private gateway and the Cloud Router. Each
 # side learns the other's address space from BGP: no static routes.
 #
-# tunnel_count picks the layout:
-#
-#   2  one AWS VPN connection to GCP interface 0. Both tunnels end on one
-#      GCP IP. Simplest; no 99.99% SLA.
-#   4  two AWS VPN connections, one to each GCP interface. Google's
-#      documented AWS layout, with the 99.99% SLA.
-#
-# Going from 2 to 4 on a running lab replaces GCP's external VPN gateway
-# (TWO_IPS_REDUNDANCY becomes FOUR_IPS_REDUNDANCY) and rebuilds GCP tunnels
-# 1 and 2 with it: traffic drops until the second AWS VPN connection is up.
-# Pick tunnel_count before the build if that matters.
+# Four tunnels, Google's documented layout for AWS, which carries the HA VPN
+# 99.99% SLA: one AWS VPN connection to each of the HA VPN gateway's two
+# interfaces, two tunnels each.
 #
 # Each side has one small Ubuntu 26.04 VM with no public IP and no internet
 # path. It serves "Hello from <cloud>" on port 80 (python3, already on the
@@ -69,17 +61,6 @@ provider "google" {
 # ------------------------------------------------------------------------------
 # Variables
 # ------------------------------------------------------------------------------
-
-variable "tunnel_count" {
-  description = "2: one AWS VPN connection (simple). 4: two connections across both GCP interfaces (99.99% SLA)."
-  type        = number
-  default     = 2
-
-  validation {
-    condition     = contains([2, 4], var.tunnel_count)
-    error_message = "tunnel_count must be 2 or 4."
-  }
-}
 
 variable "aws_region" {
   description = "AWS region for the VPC and VPN."

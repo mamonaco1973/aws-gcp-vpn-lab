@@ -2,15 +2,11 @@
 # ==============================================================================
 # apply.sh — build the AWS <-> GCP site-to-site VPN lab
 #
-# 01-vpn: AWS VPC + VM + virtual private gateway + VPN connection(s),
+# 01-vpn: AWS VPC + VM + virtual private gateway + two VPN connections,
 #         GCP VPC + VM + HA VPN gateway + Cloud Router + tunnels + BGP peers.
 #
 # Then waits for both VMs to serve their page and every tunnel and BGP
 # session to come up, and runs validate.sh.
-#
-# The tunnel count is Terraform's tunnel_count (2 or 4, default 2):
-#
-#   TF_VAR_tunnel_count=4 ./apply.sh
 # ==============================================================================
 
 set -euo pipefail

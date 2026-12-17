@@ -5,9 +5,9 @@
 # Build order, which Terraform works out from the references:
 #
 #   GCP HA VPN gateway (two public IPs)
-#     --> AWS customer gateway per GCP interface used
+#     --> AWS customer gateway per GCP interface (two)
 #     --> AWS VPN connection per customer gateway (two tunnels each)
-#     --> GCP external VPN gateway (AWS's tunnel outside IPs)
+#     --> GCP external VPN gateway (AWS's four tunnel outside IPs)
 #     --> GCP tunnels, Cloud Router interfaces and BGP peers
 #
 # Every tunnel gets a fixed /30 inside range from 169.254.10.0/24, set on
@@ -20,8 +20,8 @@
 # ==============================================================================
 
 locals {
-  # One AWS VPN connection per GCP interface used: 1 for 2 tunnels, 2 for 4.
-  connection_count = var.tunnel_count / 2
+  # One AWS VPN connection per GCP HA VPN interface.
+  connection_count = 2
 
   # tunnelN -> which AWS connection and which of its two tunnels, which GCP
   # interface it ends on, and which external gateway interface it is.
@@ -80,7 +80,7 @@ resource "aws_vpn_gateway" "lab" {
   tags            = { Name = "aws-gcp-vpn-vgw" }
 }
 
-# One customer gateway per GCP HA VPN interface used. Its ASN is the Cloud
+# One customer gateway per GCP HA VPN interface. Its ASN is the Cloud
 # Router's: AWS's BGP sessions expect that ASN on the other end.
 resource "aws_customer_gateway" "gcp" {
   count      = local.connection_count
@@ -140,12 +140,12 @@ resource "aws_vpn_gateway_route_propagation" "vm" {
 # ==============================================================================
 #
 # The external VPN gateway is GCP's picture of AWS: one interface per AWS
-# tunnel outside IP. Two IPs or four, matching tunnel_count.
+# tunnel outside IP, four in all.
 # ==============================================================================
 
 resource "google_compute_external_vpn_gateway" "aws" {
   name            = "aws-gcp-vpn-aws-gw"
-  redundancy_type = var.tunnel_count == 4 ? "FOUR_IPS_REDUNDANCY" : "TWO_IPS_REDUNDANCY"
+  redundancy_type = "FOUR_IPS_REDUNDANCY"
 
   dynamic "interface" {
     for_each = local.tunnels

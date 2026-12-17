@@ -1,5 +1,5 @@
 output "tunnel_count" {
-  value = var.tunnel_count
+  value = length(local.tunnels)
 }
 
 output "aws_region" {
