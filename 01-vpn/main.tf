@@ -22,7 +22,10 @@
 #   4  two AWS VPN connections, one to each GCP interface. Google's
 #      documented AWS layout, with the 99.99% SLA.
 #
-# Going from 2 to 4 on a running lab only adds; nothing is rebuilt.
+# Going from 2 to 4 on a running lab replaces GCP's external VPN gateway
+# (TWO_IPS_REDUNDANCY becomes FOUR_IPS_REDUNDANCY) and rebuilds GCP tunnels
+# 1 and 2 with it: traffic drops until the second AWS VPN connection is up.
+# Pick tunnel_count before the build if that matters.
 #
 # Each side has one small Ubuntu 26.04 VM with no public IP and no internet
 # path. It serves "Hello from <cloud>" on port 80 (python3, already on the
